@@ -17,6 +17,8 @@ ANALOG_MAPPING_QUERY = 0x69
 REPORT_DIGITAL = 0xD0
 PIN_STATE_QUERY = 0x6D
 
+SYSEX_PROGRAM_CONTROL = 0x75
+
 INPUT  = 0x00
 OUTPUT = 0x01
 ANALOG = 0x02
@@ -32,6 +34,8 @@ try:
             self.digitals = {}
             self.current_command = None
             self.buffer = []
+
+            self.port_state = [0] * 16
 
             if port == self.AUTODETECT:
                 l = serial.tools.list_ports.comports()
@@ -71,6 +75,14 @@ try:
 
         # Functions
 
+        def send_sysex_c(self, cmd):
+            self.ser.write(bytes([
+                START_SYSEX,
+                SYSEX_PROGRAM_CONTROL,
+                cmd,
+                END_SYSEX
+            ]))
+
         def pinMode(self, pin, mode):
             real_pin = pin
 
@@ -102,13 +114,21 @@ try:
             ]))
 
         def digitalWrite(self, pin, value):
-            port_num = pin // 8
+            port = pin // 8
+            bit  = pin % 8
 
-            bit = pin % 8
+            if value:
+                self.port_state[port] |= (1 << bit)
+            else:
+                self.port_state[port] &= ~(1 << bit)
 
-            port_val = (1 << bit) if value else 0
+            val = self.port_state[port]
 
-            self.ser.write(bytes([DIGITAL_MESSAGE | port_num, port_val & 0x7F, (port_val >> 7) & 0x7F]))
+            self.ser.write(bytes([
+                DIGITAL_MESSAGE | port,
+                val & 0x7F,
+                (val >> 7) & 0x7F
+            ]))
 
         def analogRead(self, pin):
             return self.analogs.get(pin, None)
@@ -169,5 +189,57 @@ try:
         def sample(self, interval=20):
             self.ser.write(bytes([START_SYSEX, SAMPLING_INT, interval, 0, END_SYSEX]))
             time.sleep(0.05)
+
+        def setup_start(self):
+            self.ser.write(bytes([0xF0, 0x75, 0x01, 0xF7]))
+
+        def setup_end(self):
+            self.ser.write(bytes([0xF0, 0x75, 0x02, 0xF7]))
+
+        def loop_start(self):
+            self.ser.write(bytes([0xF0, 0x75, 0x03, 0xF7]))
+
+        def loop_end(self):
+            self.ser.write(bytes([0xF0, 0x75, 0x04, 0xF7]))
+
+        def clear_f_prog(self):
+            self.ser.write(bytes([0xF0, 0x75, 0x05, 0xF7]))
+
+        def delay(self, sec):
+            ms = int(sec * 1000)
+
+            b0 = ms & 0x7F
+            b1 = (ms >> 7) & 0x7F
+            b2 = (ms >> 14) & 0x7F
+
+            self.ser.write(bytes([
+                0xF0, 0x75, 0x06,
+                b0, b1, b2,
+                0xF7
+            ]))
+
+        def setup(self, func):
+            def wrapper(*args, **kwargs):
+                self.setup_start()
+
+                res = func(*args, **kwargs)
+
+                self.setup_end()
+
+                return res
+
+            return wrapper(self)
+
+        def loop(self, func):
+            def wrapper(*args, **kwargs):
+                self.loop_start()
+
+                res = func(*args, **kwargs)
+
+                self.loop_end()
+
+                return res
+
+            return wrapper(self)
 except:
     raise Exception("Port disconnected or not found.")

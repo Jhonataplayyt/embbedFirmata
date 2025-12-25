@@ -1,4 +1,4 @@
-from src.embbedFirmata import *
+from embbedFirmata import *
 import time
 
 ardu = ArduinoUno()
